@@ -5,10 +5,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230B434C'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='none' stroke='%23fff' stroke-width='3.5'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%23FF5533'/%3E%3C/svg%3E">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="modulepreload" href="./atlas-skin.js">
-<link rel="modulepreload" href="./atlas-bone.js">
-<link rel="modulepreload" href="./atlas-muscle.js">
-<link rel="modulepreload" href="./human.js">
+<link rel="modulepreload" href="./human2.js">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Open+Sans:wght@400;500;600;700&display=swap">
@@ -549,24 +546,25 @@ html.intro-on,html.intro-on body{overflow:hidden}
   var ON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
   var OFF='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
   function paint(){ snd.innerHTML=(v.muted?OFF+'تشغيل الصوت':ON+'كتم الصوت'); snd.setAttribute('aria-pressed',String(!v.muted)); }
-  function pick(){ return mq.matches ? 'intro-portrait.mp4' : 'intro-landscape.mp4'; }
-  var blobs={}, direct=false, started=false;
+  function pick(){ return mq.matches ? 'intro2-portrait.mp4' : 'intro2-landscape.mp4'; }
+  var blobs={}, whole=false, started=false, ctrl=window.AbortController ? new AbortController() : null;
   function setSrc(url,t){ v.src=url;
     v.addEventListener('loadedmetadata',function h(){ v.removeEventListener('loadedmetadata',h); if(t) try{v.currentTime=t;}catch(e){} },{once:true});
     var p=v.play(); if(p&&p.catch) p.catch(function(){}); }
   function load(keep){ var t=keep?v.currentTime:0, f=pick(); if(v.dataset.f===f) return; v.dataset.f=f;
     if(blobs[f]){ setSrc(blobs[f],t); return; }
-    fetch(f).then(function(r){ if(!r.ok) throw new Error(r.status); return r.blob(); })
+    if(!whole){ setSrc(f,t); return; }
+    fetch(f, ctrl ? {signal:ctrl.signal} : {}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.blob(); })
       .then(function(b){ blobs[f]=URL.createObjectURL(b.type?b:new Blob([b],{type:'video/mp4'})); if(!done && v.dataset.f===f) setSrc(blobs[f],t); })
-      .catch(function(){ direct=true; if(!done && v.dataset.f===f) setSrc(f,t); }); }
+      .catch(function(){ if(!done) close(); }); }
   v.addEventListener('playing',function(){ started=true; });
   setTimeout(function(){ if(!started && !done) close(); },20000);
-  function close(){ if(done) return; done=true; box.classList.add('out'); document.documentElement.classList.remove('intro-on');
+  function close(){ if(done) return; done=true; if(ctrl) ctrl.abort(); box.classList.add('out'); document.documentElement.classList.remove('intro-on');
     setTimeout(function(){ try{v.pause();}catch(e){} v.removeAttribute('src'); v.load(); box.remove(); for(var k in blobs) URL.revokeObjectURL(blobs[k]); },650); }
   snd.addEventListener('click',function(){ v.muted=!v.muted; if(!v.muted){ var p=v.play(); if(p&&p.catch) p.catch(function(){}); } paint(); });
   skip.addEventListener('click',close);
   v.addEventListener('ended',close);
-  v.addEventListener('error',function(){ if(done || !v.dataset.f) return; if(!direct){ direct=true; setSrc(v.dataset.f,0); } else close(); });
+  v.addEventListener('error',function(){ if(done || !v.dataset.f) return; if(!whole){ whole=true; v.dataset.f=''; load(false); } else close(); });
   v.addEventListener('click',function(){ if(v.paused){ var p=v.play(); if(p&&p.catch) p.catch(function(){}); } });
   document.addEventListener('keydown',function(e){ if(!done && e.key==='Escape') close(); });
   if(mq.addEventListener) mq.addEventListener('change',function(){ if(!done) load(true); }); else if(mq.addListener) mq.addListener(function(){ if(!done) load(true); });
@@ -1494,14 +1492,79 @@ html.intro-on,html.intro-on body{overflow:hidden}
   window.MRV = {META:META, load:load, need:need, ready:ready, base:base, size:size, count:count, mm:mmOf, paint:paint, mraFrame:mraFrame, classes:CL, signal:sig};
 })();
 </script>
+<script>
+/* ============================================================
+   MESHX — reads the packed 3D models (atlas2-*.js, human2.js).
+   Triangles are stored as a walk over the surface; each point as
+   the small difference from where its neighbours say it should be,
+   and all of it range-coded. Same triangles, half the download.
+   ============================================================ */
+(function(){
+  function Reader(u, N){ var p = 0, T = this.T = []; this.u = u;
+    function V(){ var r = 0, s = 0, b; do { b = u[p++]; r |= (b & 127) << s; s += 7; } while (b > 127); return r; }
+    for (var c = 0; c < N; c++){ var n = V(), F = new Uint16Array(256), B = new Uint16Array(256), Y = new Uint8Array(4096), a = 0; for (var s = 0; s < n; s++){ var f = V(); if (!f){ s += V(); continue; } F[s] = f; B[s] = a; Y.fill(s, a, a + f); a += f; } T.push([F, B, Y]); }
+    this.x = u[p] * 16777216 + (u[p+1] << 16 | u[p+2] << 8 | u[p+3]); this.p = p + 4; }
+  Reader.prototype.s = function(c){ var t = this.T[c], x = this.x, k = x & 4095, y = t[2][k]; x = t[0][y] * (x >>> 12) + k - t[1][y]; while (x < 8388608) x = x << 8 | this.u[this.p++]; this.x = x; return y; };
+  Reader.prototype.b = function(n){ var x = this.x, v = x & (1 << n) - 1; x >>>= n; while (x < 8388608) x = x << 8 | this.u[this.p++]; this.x = x; return v; };
+  function walk(C, nv, nt, X, IX, vo, to, G){
+    var cap = nt*3 + 8, ea = new Int32Array(cap), eb = new Int32Array(cap), eo = new Int32Array(cap), nx = new Int32Array(cap), pv = new Int32Array(cap), al = new Uint8Array(cap), cnt = new Uint8Array(nv + 1), st = [], ne = 0, n = 0, done = 0, mv = G.map(function(){ return 3; });
+    function low(m){ return (m > 8 ? C.b(m - 8) << 8 : 0) | C.b(m < 8 ? m : 8); }
+    function mk(a, b, o, p, x){ var e = ne++; ea[e] = a; eb[e] = b; eo[e] = o; pv[e] = p; nx[e] = x; al[e] = 1; if (p >= 0) nx[p] = e; if (x >= 0) pv[x] = e; return e; }
+    function vert(a, b, o){ // a, b: the open edge; o: the far corner of the triangle behind it
+      var w = n++, i = vo + w, k = 0; a += a < 0 ? 0 : vo; b += b < 0 ? 0 : vo; o += o < 0 ? 0 : vo;
+      for (var g = 0; g < G.length; g++){ var md = G[g][1], m0 = mv[g], c = m0, tot = 0;
+        for (var h = 0; h < G[g][0]; h++, k++){ var A = X[k], p = a < 0 ? 0 : b < 0 ? A[a] : !md && o >= 0 ? A[a] + A[b] - A[o] : A[a] + A[b] >> 1;
+          var z = C.s(82 + k*12 + (md === 2 ? b < 0 ? 5 : Math.min(4, Math.abs(A[a] - A[b])) : c < 11 ? c : 11)); if (z >= 240){ var m = z - 233; z = 1 << m | low(m); }
+          A[i] = p + (z & 1 ? -(z + 1) / 2 : z / 2); var q = z ? 32 - Math.clz32(z) : 0; tot += q; c = q + (h ? c : m0) + 1 >> 1; }
+        mv[g] = Math.round(tot / G[g][0]); }
+      return w; }
+    function old(){ var m = C.s(1); return n - 1 - (m < 2 ? m : 1 << m - 1 | low(m - 1)); }
+    function tri(a, b, c){ var o = (to + done++) * 3; IX[o] = vo + a; IX[o+1] = vo + b; IX[o+2] = vo + c; if (cnt[a] < 255) cnt[a]++; if (cnt[b] < 255) cnt[b]++; if (cnt[c] < 255) cnt[c]++; }
+    while (done < nt){
+      var w = [-1, -1, -1]; for (var j = 0; j < 3; j++) w[j] = C.s(0) ? vert(j ? w[0] : n - 1, j > 1 ? w[1] : -1, -1) : old();
+      tri(w[0], w[1], w[2]); var e0 = mk(w[0], w[1], w[2], -1, -1), e1 = mk(w[1], w[2], w[0], e0, -1), e2 = mk(w[2], w[0], w[1], e1, e0), g = -1, last = 0; st.push(e2, e1, e0);
+      for (;;){
+        if (g < 0){ while (st.length && al[st[st.length-1]] !== 1) st.pop(); if (!st.length) break; g = st.pop(); }
+        var a = ea[g], b = eb[g], nn = nx[g], pp = pv[g], op = C.s(2 + (cnt[b] < 15 ? cnt[b] : 15) * 5 + last), x, y, e;
+        if (!op){ al[g] = 2; g = -1; last = 0; continue; }
+        var k = last = (op - 1) % 4 + 1, u = k === 1 ? vert(a, b, eo[g]) : k === 2 ? eb[nn] : k === 3 ? ea[pp] : old();
+        if (op > 4) tri(a, b, u); else tri(b, a, u);
+        al[g] = 0;
+        if (k === 1){ x = mk(a, u, b, pp, -1); g = mk(u, b, a, x, nn); st.push(x, g); }
+        else if (k === 2){ al[nn] = 0; x = nx[nn]; if (x === pp && x >= 0 && ea[x] === u){ al[x] = 0; g = -1; } else { g = mk(a, u, b, pp, x); st.push(g); } }
+        else if (k === 3){ al[pp] = 0; g = mk(u, b, a, pv[pp], nn); st.push(g); }
+        else { x = nn; var c = 0; while (x >= 0 && x !== g && c++ < 4000 && ea[x] !== u) x = nx[x]; y = x >= 0 && x !== g && ea[x] === u ? pv[x] : -2; e = mk(a, u, b, pp, y === -2 ? -1 : x); g = mk(u, b, a, y === -2 ? e : y, nn); st.push(e, g); }
+      }
+    }
+  }
+  /* parts: [[points, triangles], …]. Works in short slices so the page keeps moving. → {X: one Int32Array per attribute, I: corners} */
+  async function open(b64, G, parts){
+    var s = atob(b64), u = new Uint8Array(s.length), K = 0, nv = 0, nt = 0, v = 0, t = 0; for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    G.forEach(function(g){ K += g[0]; }); parts.forEach(function(p){ nv += p[0]; nt += p[1]; });
+    var X = [], I = new Uint32Array(nt*3), C = new Reader(u, 82 + K*12), t0 = performance.now(); for (i = 0; i < K; i++) X.push(new Int32Array(nv));
+    for (i = 0; i < parts.length; i++){ walk(C, parts[i][0], parts[i][1], X, I, v, t, G); v += parts[i][0]; t += parts[i][1]; if (performance.now() - t0 > 14){ await new Promise(function(r){ setTimeout(r, 0); }); t0 = performance.now(); } }
+    return {X:X, I:I};
+  }
+  /* the figure files: several named sheets with position, uv, normal and trim → {name: {n, p, nr, uv, tr, ix}} */
+  async function figure(D){
+    var ks = Object.keys(D.m), R = await open(D.b, D.g, ks.map(function(k){ return [D.m[k].n, D.m[k].t / 3]; })), X = R.X, o = 0, q = 0, out = {};
+    ks.forEach(function(key){ var d = D.m[key], n = d.n, p = new Float32Array(n*3), nr = new Float32Array(n*3), uv = new Float32Array(n*2), tr = new Float32Array(n), ix = new Uint32Array(d.t), i, k;
+      for (i = 0; i < n; i++){ for (k = 0; k < 3; k++){ p[i*3+k] = d.a[k] + X[k][o+i] / 16383 * (d.b[k] - d.a[k]); nr[i*3+k] = X[5+k][o+i] / 127; } for (k = 0; k < 2; k++) uv[i*2+k] = d.c[k] + X[3+k][o+i] / 8191 * (d.d[k] - d.c[k]); tr[i] = X[8][o+i] / 255; }
+      for (i = 0; i < d.t; i++) ix[i] = R.I[q+i] - o; o += n; q += d.t; out[key] = {p:p, nr:nr, uv:uv, tr:tr, ix:ix}; });
+    return out;
+  }
+  window.MESHX = {open:open, figure:figure};
+  /* order of arrival: the scanner and the patient first, then the atlas layer by layer, then the scan images */
+  var hero, heroP = new Promise(function(r){ hero = r; }); setTimeout(hero, 15000); window.LOADQ = {hero:heroP, heroDone:hero};
+})();
+</script>
 <script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
 </script>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const canvas = document.getElementById('mri3d');
@@ -1588,13 +1651,8 @@ function buildPatient(THREE) {
   const cloth = (o, trim) => { const m = new THREE.MeshPhysicalMaterial(Object.assign({roughness:0.95, metalness:0, side:THREE.DoubleSide, envMapIntensity:0.4, sheen:0.35, sheenRoughness:0.8, sheenColor:new THREE.Color(0xffffff)}, o));
     if (trim) m.onBeforeCompile = sh => { sh.vertexShader = 'attribute float trim; varying float vTrim;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vTrim = trim;'); sh.fragmentShader = 'varying float vTrim;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .22, .26), smoothstep(.40, .47, vTrim));'); };
     return m; };
-  Promise.all([import('./human.js'), tex('mh-skin.jpg'), tex('mh-hair.webp'), tex('mh-brow.webp'), MeshoptDecoder.ready]).then(([mod, skinT, hairT, browT]) => {
-    const D = mod.default, bin = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
-    const geo = d => {
-      const v = new Uint8Array(d.n * 16), idx = new Uint8Array(d.t * 4); MeshoptDecoder.decodeVertexBuffer(v, d.n, 16, bin(d.p)); MeshoptDecoder.decodeIndexBuffer(idx, d.t, 4, bin(d.i));
-      const w = new Uint16Array(v.buffer), sb = new Int8Array(v.buffer), n = d.n, p = new Float32Array(n*3), nr = new Float32Array(n*3), uv = new Float32Array(n*2), tr = new Float32Array(n);
-      for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) { p[i*3+k] = d.a[k] + w[i*8+k] / 16383 * (d.b[k] - d.a[k]); nr[i*3+k] = sb[i*16+8+k] / 127; } for (let k = 0; k < 2; k++) uv[i*2+k] = d.c[k] + w[i*8+6+k] / 8191 * (d.d[k] - d.c[k]); tr[i] = v[i*16+11] / 255; }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nr, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('trim', new THREE.BufferAttribute(tr, 1)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx.buffer), 1)); return g; };
+  Promise.all([import('./human2.js').then(m => window.MESHX.figure(m.default)), tex('mh-skin2.webp'), tex('mh-hair.webp'), tex('mh-brow.webp')]).then(([D, skinT, hairT, browT]) => {
+    const geo = d => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(d.nr, 3)); g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2)); g.setAttribute('trim', new THREE.BufferAttribute(d.tr, 1)); g.setIndex(new THREE.BufferAttribute(d.ix, 1)); return g; };
     const put = (g, m, cast = true, order = 0) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.renderOrder = order; o.userData.part = 'table'; P.add(o); return o; };
     const pores = skinT.clone(); pores.colorSpace = THREE.NoColorSpace; pores.needsUpdate = true;
     put(geo(D.skin), new THREE.MeshPhysicalMaterial({map:skinT, bumpMap:pores, bumpScale:0.7, roughness:0.56, metalness:0, sheen:0.3, sheenRoughness:0.5, sheenColor:new THREE.Color(0xff9a80), envMapIntensity:0.5}));
@@ -1605,7 +1663,7 @@ function buildPatient(THREE) {
     [['brow', 0, 0x2a1d16], ['lash', 0.5, 0x1c1512]].forEach(([k, dx, c]) => { const g = geo(D[k]), a = g.attributes.uv; for (let i = 0; i < a.count; i++) a.setX(i, a.getX(i) * 0.5 + dx); put(g, new THREE.MeshStandardMaterial(Object.assign({color:c}, fine)), false, 1); });
     put(geo(D.gown), cloth({map:print, bumpMap:weave, bumpScale:0.6}, true));
     const wool = cloth({color:0xE4EBE9, bumpMap:cell, bumpScale:0.8}); put(geo(D.blanket), wool); put(geo(D.fold), cloth({color:0xF3F6F5, bumpMap:weave, bumpScale:0.5}));
-  }).catch(e => console.warn('patient', e));
+  }).catch(e => console.warn('patient', e)).finally(() => window.LOADQ.heroDone());
   return P;
 }
 
@@ -1981,7 +2039,7 @@ function enter(i) {
   if (i < 4) { monClear(); exSeq.textContent = i < 3 ? 'Ready' : 'B0 1.5 T'; }
 }
 function examStart() {
-  if (EX.on) return; EX.on = true; EX.done = false; exGo.hidden = true; exStopB.hidden = false; EX.t = 0; EX.step = -1; EX.shown = ''; soundInit(); if (window.BODYUI) window.BODYUI.preload(); if (window.MRV) window.MRV.load('t1').catch(() => {});
+  if (EX.on) return; EX.on = true; EX.done = false; exGo.hidden = true; exStopB.hidden = false; EX.t = 0; EX.step = -1; EX.shown = ''; soundInit(); if (window.BODYUI) window.BODYUI.preload(EX.org); if (window.MRV) window.MRV.load('t1').catch(() => {});
   window.MRI.set({mode:'outside', patientIn:false, shield:false}); window.MRI.closeInfo(); labEl.classList.add('examining'); exEl.hidden = false; controls.autoRotate = false;
 }
 function examDone() {      // the run is over: leave the panel up with the way to the console
@@ -3194,8 +3252,10 @@ tick();
     if (L0){ var q = SRC[sp.c], z = Math.round(size/36); label(x, 'REAL SCAN' + (q.tag ? ' · ' + q.tag.toUpperCase() : ''), size*.04, size*.935, z, '#FF7A5C', 'bottom'); label(x, '© ' + q.a + ', Radiopaedia rID-' + q.r, size*.04, size*.97, z, 'rgba(255,255,255,.8)', 'bottom'); label(x, (f + 1) + '/' + sp.n, size*.96, size*.97, z, '#fff', 'bottom', 'right'); }
     if (im && size <= 200) cache[key] = c; return c;
   }
-  function preload(){ ORDER.forEach(function(o){ ORG[o].seqs.forEach(function(k){ imgOf(REALO[o][k].f); }); }); }
-  if (document.readyState === 'complete') preload(); else window.addEventListener('load', preload);
+  function preload(org){ var L = []; (org ? [org] : ORDER).forEach(function(o){ if (ORG[o]) ORG[o].seqs.forEach(function(k){ L.push(REALO[o][k].f); }); });
+    (function step(){ var busy = 0; for (var i = 0; i < L.length; i++){ if (imgOf.ok(L[i]) || imgOf.failed(L[i])) continue; if (++busy > 3) break; imgOf(L[i]); } if (busy) setTimeout(step, 150); })(); }
+  imgOf.ok = function(f){ return !!IMG[f] && IMG[f].ok; }; imgOf.failed = function(f){ return !!IMG[f] && IMG[f].tries > 3; };
+  setTimeout(preload, 60000);   // whatever happens to the 3D atlas, the images still come
 
   /* chips */
   var chips = $('bodyChips'), card = $('mrCard'), cur = {org:null, seq:null, open:false};
@@ -3266,7 +3326,6 @@ tick();
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* ============================================================
@@ -3575,11 +3634,9 @@ applyTheme(window.MRI ? window.MRI.theme : 'dark');
 document.addEventListener('mri:theme', e => applyTheme(e.detail));
 
 /* ---- load: the skin first, then the skeleton, muscles, nerves, vessels and organs as they arrive ---- */
-const raw64 = t => { const bin = atob(t), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
-function addFile(d){
-  const vb = new Uint8Array(d.nv * 12), ix = new Uint32Array(d.nt * 3); MeshoptDecoder.decodeVertexBuffer(vb, d.nv, 12, raw64(d.p)); MeshoptDecoder.decodeIndexBuffer(new Uint8Array(ix.buffer), d.nt * 3, 4, raw64(d.i)); d.p = d.i = null;
-  const s16 = new Uint16Array(vb.buffer), pos = new Uint16Array(d.nv * 4), oct = new Uint16Array(d.nv * 2), am = new Uint8Array(d.nv * 4), S = d.s, lo = d.lo;
-  for (let i = 0; i < d.nv; i++){ const a = i*6, b = i*4; pos[b] = s16[a]; pos[b+1] = s16[a+1]; pos[b+2] = s16[a+2]; oct[i*2] = s16[a+3]; oct[i*2+1] = s16[a+4]; am[b] = Math.min(255, vb[i*12+10] * 255/252); am[b+1] = Math.min(255, vb[i*12+11] * 255/248); }
+async function addFile(d){
+  const M = await window.MESHX.open(d.b, d.g, d.parts.map(p => [p[2], p[3]])), A = M.X, ix = M.I, pos = new Uint16Array(d.nv * 4), oct = new Uint16Array(d.nv * 2), am = new Uint8Array(d.nv * 4), S = d.s, lo = d.lo, kp = 65535 / d.q[0], ko = 1023 / d.q[1], ka = 255 / d.q[2]; d.b = null;
+  for (let i = 0; i < d.nv; i++){ const b = i*4; pos[b] = Math.round(A[0][i] * kp); pos[b+1] = Math.round(A[1][i] * kp); pos[b+2] = Math.round(A[2][i] * kp); oct[i*2] = Math.round(A[3][i] * ko); oct[i*2+1] = Math.round(A[4][i] * ko); am[b] = Math.round(A[5][i] * ka); am[b+1] = Math.round(A[6][i] * ka); }
   const mtx = new THREE.Matrix4().makeScale(S, S, S).setPosition(lo[0], lo[1], lo[2]);
   const iPos = new THREE.InterleavedBuffer(pos, 4), attr = {position:new THREE.InterleavedBufferAttribute(iPos, 3, 0, true), aOct:new THREE.BufferAttribute(oct, 2, true), aAm:new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(am, 4), 2, 0, true)};
   const by = {}, hasF = d.parts.some(p => p[4]), Q = hasF ? new Float32Array(d.nv * 3) : null; if (Q) attr.aQ = new THREE.BufferAttribute(Q, 3);
@@ -3606,11 +3663,7 @@ function addFile(d){
 /* the body surface: a photographic human figure (MakeHuman, CC0) in the pose of this skeleton */
 function addSkin(D, T){
   const [skinT, hairT, browT, eyeT] = T, max = Math.min(8, R.capabilities.getMaxAnisotropy()); T.forEach(t => { t.anisotropy = max; t.colorSpace = THREE.SRGBColorSpace; });
-  const geo = d => {
-    const v = new Uint8Array(d.n * 16), idx = new Uint8Array(d.t * 4); MeshoptDecoder.decodeVertexBuffer(v, d.n, 16, raw64(d.p)); MeshoptDecoder.decodeIndexBuffer(idx, d.t, 4, raw64(d.i));
-    const w = new Uint16Array(v.buffer), sb = new Int8Array(v.buffer), n = d.n, p = new Float32Array(n*3), nr = new Float32Array(n*3), uv = new Float32Array(n*2), tr = new Float32Array(n);
-    for (let i = 0; i < n; i++){ for (let k = 0; k < 3; k++){ p[i*3+k] = d.a[k] + w[i*8+k] / 16383 * (d.b[k] - d.a[k]); nr[i*3+k] = sb[i*16+8+k] / 127; } for (let k = 0; k < 2; k++) uv[i*2+k] = d.c[k] + w[i*8+6+k] / 8191 * (d.d[k] - d.c[k]); tr[i] = v[i*16+11] / 255; }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nr, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('trim', new THREE.BufferAttribute(tr, 1)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx.buffer), 1)); return g; };
+  const geo = d => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(d.nr, 3)); g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2)); g.setAttribute('trim', new THREE.BufferAttribute(d.tr, 1)); g.setIndex(new THREE.BufferAttribute(d.ix, 1)); return g; };
   const G = new THREE.Group(), put = (g, m, o = 0) => { const q = new THREE.Mesh(g, m); q.renderOrder = o; q.raycast = () => {}; G.add(q); };
   const pores = skinT.clone(); pores.colorSpace = THREE.NoColorSpace; pores.needsUpdate = true;
   const sg = geo(D.skin), gm = new THREE.ShaderMaterial({uniforms:{uC:{value:new THREE.Color('#b98a72')}, uO:ghostOp}, vertexShader:'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }',
@@ -3633,15 +3686,18 @@ function regroup(){ // boxes for the camera moves
 const onFail = e => { console.error(e); if (!parts.length) msg.innerHTML = L('تعذّر تحميل المجسم. يمكنك اختيار العضو من الأزرار في الأعلى.', 'The 3D body could not load. You can still pick an organ from the buttons above.'); };
 const busy = document.getElementById('bodyBusy');
 const get = f => f().catch(() => new Promise(r => setTimeout(r, 1200)).then(f));   // one more try before giving a layer up
-const FILES = [() => import('./atlas-bone.js'), () => import('./atlas-muscle.js'), () => import('./atlas-nerve.js'), () => import('./atlas-inner.js')];
+const FILES = [() => import('./atlas2-bone.js'), () => import('./atlas2-muscle.js'), () => import('./atlas2-inner.js'), () => import('./atlas2-nerve.js')];
 (async () => {
-  await MeshoptDecoder.ready; const tl = new THREE.TextureLoader(), sk = get(() => Promise.all([import('./atlas-skin.js'), Promise.all(['mh-skin.jpg', 'mh-hair.webp', 'mh-brow.webp', 'mh-eye.webp'].map(u => tl.loadAsync(u)))])); sk.catch(() => {}); const wait = FILES.map(get); wait.forEach(w => w.catch(() => {})); if (busy) busy.hidden = false; let bad = 0;
-  try { const [m, t] = await sk; addSkin(m.default, t); msg.hidden = true; view.classList.add('ready'); refresh(); } catch (e){ console.warn(e); }
-  for (const w of wait){
-    try { addFile((await w).default); } catch (e){ bad++; onFail(e); continue; }
+  await Promise.race([window.LOADQ.hero, new Promise(r => { const o = new IntersectionObserver(es => { if (es[0].isIntersecting){ o.disconnect(); r(); } }, {rootMargin:'400px'}); o.observe(view); })]);   // at once when the visitor is already here
+  const tl = new THREE.TextureLoader(), sk = get(() => Promise.all([import('./atlas2-skin.js').then(m => window.MESHX.figure(m.default)), Promise.all(['mh-skin2.webp', 'mh-hair.webp', 'mh-brow.webp', 'mh-eye.webp'].map(u => tl.loadAsync(u)))])); if (busy) busy.hidden = false; let bad = 0;
+  try { const [m, t] = await sk; addSkin(m, t); msg.hidden = true; view.classList.add('ready'); refresh(); } catch (e){ console.warn(e); }
+  if (window.BODYUI) window.BODYUI.preload('brain');
+  let next = get(FILES[0]);
+  for (let i = 0; i < FILES.length; i++){ const w = next; w.catch(() => {}); // one layer at a time, so each one is on screen as early as it can be; the next downloads while this one is unpacked
+    try { const m = await w; if (FILES[i+1]){ next = get(FILES[i+1]); next.catch(() => {}); } await addFile(m.default); } catch (e){ bad++; onFail(e); if (next === w && FILES[i+1]) next = get(FILES[i+1]); continue; }
     regroup(); msg.hidden = true; view.classList.add('ready'); const st = window.BODYUI && window.BODYUI.state; if (st && st.open && groups[st.org]) selOrg = st.org; refresh(); await new Promise(r => setTimeout(r, 30));
   }
-  built = true; if (busy) busy.hidden = !bad; if (busy && bad) busy.innerHTML = L('لم تصل بعض الطبقات. أعد تحميل الصفحة.', 'Some layers did not arrive. Reload the page.');
+  built = true; if (window.BODYUI) window.BODYUI.preload(); if (busy) busy.hidden = !bad; if (busy && bad) busy.innerHTML = L('لم تصل بعض الطبقات. أعد تحميل الصفحة.', 'Some layers did not arrive. Reload the page.');
   refresh(); if (selOrg){ const g = groups[selOrg]; flyTo(g.c, g.r * 1.5, false, freeArea().fit); }
 })();
 tick();
